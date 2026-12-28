@@ -451,6 +451,8 @@ class EstructuraGeneral:
     calendario: pd.DataFrame  # hoja cruda (header=None)
     campanias: pd.DataFrame  # hoja cruda (header=None)
     advertencias: list[str] = field(default_factory=list)
+    # ZONA → filas con datos distintos (p. ej. la ruta anterior y la nueva), en el orden de la hoja
+    conflictos: dict[str, list[dict]] = field(default_factory=dict)
 
     def campanias_disponibles(self) -> list[int]:
         """Campañas de trabajo que tienen bloque en ambas hojas."""
@@ -602,7 +604,11 @@ def sugerir_morosidad(estructura: EstructuraGeneral, n: int, campanias_saldo) ->
     return dict(sorted(sugerida.items(), key=lambda kv: (len(kv[0]), kv[0])))
 
 
-def _leer_base_zonas(crudo: pd.DataFrame, advertencias: list[str]) -> pd.DataFrame:
+COLUMNAS_ZONA = ["REGION", "RUTA", "DIVISION", "ID COBRADOR"]
+
+
+def _leer_base_zonas(crudo: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, list[dict]]]:
+    """Tabla con una fila por ZONA y las zonas repetidas con datos distintos (conflictos)."""
     fila_enc = None
     for r in range(min(15, len(crudo))):
         if "zona" in [normalizar_texto(v) for v in crudo.iloc[r].tolist()]:
@@ -632,24 +638,31 @@ def _leer_base_zonas(crudo: pd.DataFrame, advertencias: list[str]) -> pd.DataFra
     )
     zonas["_clave"] = zonas["ZONA"].map(clave)
     zonas = zonas[zonas["_clave"].notna()]
-    duplicadas = zonas["_clave"][zonas["_clave"].duplicated()].unique()
-    if len(duplicadas):
-        advertencias.append(
-            f"'Base de Zonas' tiene {len(duplicadas)} ZONA(s) duplicada(s); se usó la primera "
-            f"aparición: {', '.join(map(str, duplicadas[:10]))}{'…' if len(duplicadas) > 10 else ''}"
-        )
-    return zonas.drop_duplicates("_clave", keep="first").reset_index(drop=True)
+    conflictos: dict[str, list[dict]] = {}
+    for k, grupo in zonas[zonas["_clave"].duplicated(keep=False)].groupby("_clave", sort=False):
+        distintas = {tuple(clave(f[c]) for c in COLUMNAS_ZONA): f for f in reversed(grupo.to_dict("records"))}
+        if len(distintas) > 1:
+            conflictos[k] = [{c: valor_limpio(f[c]) for c in COLUMNAS_ZONA} for f in reversed(distintas.values())]
+    return zonas.drop_duplicates("_clave", keep="first").reset_index(drop=True), conflictos
 
 
 def leer_estructura(contenido: bytes) -> EstructuraGeneral:
     hojas = pd.read_excel(io.BytesIO(contenido), sheet_name=None, header=None)
     advertencias: list[str] = []
-    zonas = _leer_base_zonas(_hoja(hojas, "Base de Zonas"), advertencias)
+    zonas, conflictos = _leer_base_zonas(_hoja(hojas, "Base de Zonas"))
+    if conflictos:
+        nombres = list(conflictos)
+        advertencias.append(
+            f"'Base de Zonas' tiene {len(nombres)} ZONA(s) repetida(s) con datos distintos: "
+            f"{', '.join(nombres[:10])}{'…' if len(nombres) > 10 else ''}. "
+            "Deje una sola fila por zona, con la ruta vigente, y vuelva a cargar el archivo."
+        )
     return EstructuraGeneral(
         zonas=zonas,
         calendario=_hoja(hojas, "Calendario de Cierre"),
         campanias=_hoja(hojas, "Campaña de Trabajo"),
         advertencias=advertencias,
+        conflictos=conflictos,
     )
 
 
@@ -752,16 +765,31 @@ class Resultado:
     advertencias: list[str]
 
 
+def zonas_en_conflicto(cartera: pd.DataFrame, estructura: EstructuraGeneral) -> list[str]:
+    """Zonas de la cartera que están repetidas con datos distintos en 'Base de Zonas'."""
+    presentes = set(cartera["ZONA"].map(clave))
+    return [z for z in estructura.conflictos if z in presentes]
+
+
 def generar_base(
     cartera: pd.DataFrame,
     estructura: EstructuraGeneral,
     catalogo_cp: pd.DataFrame | None,
     campania_trabajo: int,
     morosidad_manual: dict | None = None,
+    zonas_elegidas: dict[str, dict] | None = None,
 ) -> Resultado:
     """``morosidad_manual`` (CampaniaSaldo → Mora) sustituye a la tabla de la hoja 'Campaña de
-    Trabajo' cuando esa hoja no trae el bloque de la campaña y el usuario la confirma en la app."""
+    Trabajo' cuando esa hoja no trae el bloque de la campaña y el usuario la confirma en la app. ``zonas_elegidas`` (ZONA → fila de ``estructura.conflictos``)
+    indica qué fila usar en las zonas repetidas con datos distintos; sin ella el cálculo se detiene."""
     advertencias = list(estructura.advertencias)
+    zonas_elegidas = zonas_elegidas or {}
+    sin_elegir = [z for z in zonas_en_conflicto(cartera, estructura) if z not in zonas_elegidas]
+    if sin_elegir:
+        raise ValueError(
+            "Estas zonas están repetidas con datos distintos en 'Base de Zonas' y falta indicar cuál es la "
+            f"vigente: {', '.join(sin_elegir)}."
+        )
     calendario = tabla_calendario(estructura, campania_trabajo)
     if morosidad_manual is not None:
         morosidad = {clave(k): valor_limpio(v) for k, v in morosidad_manual.items() if clave(k) and not es_vacio(v)}
@@ -771,7 +799,8 @@ def generar_base(
         )
     else:
         morosidad = tabla_morosidad(estructura, campania_trabajo)
-    zonas = estructura.zonas.set_index("_clave")[["REGION", "RUTA", "DIVISION", "ID COBRADOR"]].to_dict("index")
+    zonas = estructura.zonas.set_index("_clave")[COLUMNAS_ZONA].to_dict("index")
+    zonas.update(zonas_elegidas)
 
     cps: dict[str, dict] = {}
     if catalogo_cp is not None and len(catalogo_cp):

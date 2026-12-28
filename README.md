@@ -86,6 +86,11 @@ campaña (pero *Calendario de Cierre* sí), la app muestra una tabla editable Ca
 sugerencia (la tabla de la última campaña disponible, recorrida las campañas que faltan). Al confirmarla se
 puede generar la base y queda una advertencia en el resumen. Lo correcto es agregar el bloque al archivo.
 
+**Zona que cambió de ruta:** REGION, RUTA, DIVISION e ID COBRADOR salen siempre de *Base de Zonas*. Si una zona
+de la cartera aparece ahí más de una vez con datos distintos (la ruta anterior y la nueva), la app pide elegir la
+vigente antes de generar. Lo correcto es dejar una sola fila por zona. Si se elige una Estructura nueva y no se
+guarda, la app no deja generar con la anterior; al guardarla hay que volver a generar la base.
+
 **Formato de salida (barra lateral, sólo para *Su cartera + columnas del sistema*):** color de las columnas que anexa el sistema (azul claro por defecto)
 y la opción (activada por defecto) de pintar también las columnas que ya venían vacías en la cartera y llena el sistema. En las filas que requieren
 revisión, las celdas anexadas se marcan en amarillo y el motivo va en *Motivo de revisión*; las celdas

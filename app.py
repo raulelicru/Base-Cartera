@@ -16,7 +16,7 @@ import streamlit as st
 import almacenamiento as alm
 import procesamiento as proc
 
-VERSION = "24/09/2026 · v6 formato de base acordado"
+VERSION = "28/12/2026 · v7 cambios de ruta por zona"
 DATA_DIR = Path(os.environ.get("BASE_CARTERA_DATA_DIR", Path(__file__).parent / "data"))
 
 st.set_page_config(page_title="Base de Cartera", page_icon="📋", layout="wide")
@@ -115,6 +115,12 @@ with st.sidebar:
     archivo_estructura = st.file_uploader(
         "Reemplazar Estructura General (.xlsx)", type=["xlsx", "xlsm"], key="up_estructura"
     )
+    # Archivo elegido pero todavía sin guardar: la app seguiría usando la Estructura anterior
+    estructura_sin_guardar = archivo_estructura is not None and (
+        st.session_state.get("estructura_guardada") != archivo_estructura.file_id
+    )
+    if estructura_sin_guardar:
+        st.warning("Este archivo **aún no se usa**: pulse *Guardar Estructura General* para aplicarlo.")
     if archivo_estructura is not None and st.button("Guardar Estructura General", width="stretch"):
         contenido = archivo_estructura.getvalue()
         try:
@@ -125,6 +131,9 @@ with st.sidebar:
             st.error(f"No se pudo guardar el archivo: {e}")
         else:
             st.cache_data.clear()
+            st.session_state["estructura_guardada"] = archivo_estructura.file_id
+            # La base en pantalla se calculó con la Estructura anterior: hay que volver a generarla
+            st.session_state.pop("resultado", None)
             st.toast(f"Estructura guardada: {len(nueva.zonas):,} zonas.")
             st.rerun()
 
@@ -401,6 +410,44 @@ def campanias_saldo_de(contenido: bytes, nombre: str) -> list:
     return [v for v in cartera["CampaniaSaldo"].tolist() if not proc.es_vacio(v)]
 
 
+@st.cache_data(show_spinner=False, max_entries=4)
+def zonas_de(contenido: bytes, nombre: str) -> pd.DataFrame:
+    return proc.leer_cartera(contenido, nombre)[["ZONA"]].drop_duplicates()
+
+
+def elegir_zonas_repetidas(archivo_cartera) -> dict[str, dict] | None:
+    """Fila vigente de cada zona de la cartera repetida con datos distintos en 'Base de Zonas'.
+    Devuelve None mientras falte elegir alguna."""
+    try:
+        zonas = proc.zonas_en_conflicto(zonas_de(archivo_cartera.getvalue(), archivo_cartera.name), estructura)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"No se pudo leer la cartera: {e}")
+        return None
+    if not zonas:
+        return {}
+    st.warning(
+        "Estas zonas aparecen más de una vez en **Base de Zonas** con datos distintos (por ejemplo, la ruta "
+        "anterior y la nueva). Elija la asignación vigente de cada una para generar la base."
+    )
+    elegidas = {}
+    for z in zonas:
+        filas = estructura.conflictos[z]
+        i = st.selectbox(
+            f"Zona {z}",
+            range(len(filas)),
+            index=None,
+            placeholder="Elija la asignación vigente",
+            format_func=lambda i, filas=filas: " · ".join(
+                f"{c} {'—' if v is None else v}"
+                for c, v in ((c, filas[i][c]) for c in ("RUTA", "REGION", "DIVISION", "ID COBRADOR"))
+            ),
+            key=f"zona_{z}_{fecha_est}_{archivo_cartera.file_id}",
+        )
+        if i is not None:
+            elegidas[z] = filas[i]
+    return elegidas if len(elegidas) == len(zonas) else None
+
+
 def capturar_morosidad(n: int, archivo_cartera) -> dict | None:
     """Tabla CampaniaSaldo → Mora capturada/confirmada por el usuario cuando la hoja
     'Campaña de Trabajo' no tiene el bloque N. Devuelve None mientras no se confirme."""
@@ -495,6 +542,17 @@ def pantalla_generar() -> None:
         morosidad_manual = capturar_morosidad(int(campania), archivo_cartera)
         bloqueado = morosidad_manual is None
 
+    zonas_elegidas = {}
+    if archivo_cartera is not None:
+        zonas_elegidas = elegir_zonas_repetidas(archivo_cartera)
+        bloqueado = bloqueado or zonas_elegidas is None
+    if estructura_sin_guardar:
+        st.warning(
+            "Eligió una Estructura General nueva pero **no la ha guardado**. Pulse *Guardar Estructura General* "
+            "en la barra lateral (o quite el archivo) antes de generar la base."
+        )
+        bloqueado = True
+
     guardar = False
     if almacen.guarda_historial:
         guardar = st.checkbox("Guardar esta base en Supabase", value=True)
@@ -505,7 +563,8 @@ def pantalla_generar() -> None:
                 cartera = proc.leer_cartera(archivo_cartera.getvalue(), archivo_cartera.name)
             with st.spinner(f"Procesando {len(cartera):,} cuentas…"):
                 resultado = proc.generar_base(
-                    cartera, estructura, catalogo, int(campania), morosidad_manual=morosidad_manual
+                    cartera, estructura, catalogo, int(campania), morosidad_manual=morosidad_manual,
+                    zonas_elegidas=zonas_elegidas,
                 )
         except Exception as e:  # noqa: BLE001
             st.error(f"No se pudo generar la base: {e}")
