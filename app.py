@@ -16,7 +16,7 @@ import streamlit as st
 import almacenamiento as alm
 import procesamiento as proc
 
-VERSION = "29/12/2026 · v8 vista del bloque de calendario"
+VERSION = "29/12/2026 · v9 rutas R-01 y fechas sospechosas"
 DATA_DIR = Path(os.environ.get("BASE_CARTERA_DATA_DIR", Path(__file__).parent / "data"))
 
 st.set_page_config(page_title="Base de Cartera", page_icon="📋", layout="wide")
@@ -565,6 +565,24 @@ def pantalla_generar() -> None:
         if campania and not estructura.tiene_calendario(int(campania)):
             st.error(estructura.diagnostico_campania(int(campania)))
             bloqueado = True
+
+    if campania and not bloqueado:
+        try:
+            problemas = proc.bloque_calendario(estructura, int(campania)).problemas
+        except Exception:  # noqa: BLE001
+            problemas = []
+        if problemas:
+            with st.expander(
+                f"⚠️ El Calendario de Cierre tiene {len(problemas)} fecha(s) sospechosa(s) en la "
+                f"Campaña de Trabajo {int(campania)}: corríjalas en el archivo antes de generar",
+                expanded=True,
+            ):
+                for problema in problemas:
+                    st.markdown(f"- {problema}")
+                st.caption(
+                    "Las celdas tienen formato d-mmm, que no muestra el año: en Excel se ven bien pero guardan otro "
+                    "año. Puede generar la base de todos modos; esas fechas saldrán tal como están en el archivo."
+                )
 
     morosidad_manual = None
     if campania and archivo_cartera is not None and not bloqueado and not estructura.tiene_morosidad(int(campania)):

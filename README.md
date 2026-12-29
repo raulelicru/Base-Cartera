@@ -91,8 +91,9 @@ de la cartera aparece ahí más de una vez con datos distintos (la ruta anterior
 vigente antes de generar. Lo correcto es dejar una sola fila por zona. Si se elige una Estructura nueva y no se
 guarda, la app no deja generar con la anterior; al guardarla hay que volver a generar la base.
 
-**Fecha de cierre (Campaña de Trabajo 1 y cambios de año):** las rutas se comparan sin ceros a la izquierda ni la
-palabra "RUTA" (01 = 1 = Ruta 1). Si el bloque de la campaña está más de una vez en *Calendario de Cierre* (p. ej. el
+**Fecha de cierre (Campaña de Trabajo 1 y cambios de año):** las rutas se comparan sin ceros a la izquierda ni el
+prefijo "R"/"RUTA" (01 = 1 = R-01 = Ruta 1). Las fechas de cierre sospechosas (año 1900, texto, o a más de 60
+días de la Fecha Inicio) se señalan con su celda al elegir la campaña; se usan tal cual vienen en el archivo. Si el bloque de la campaña está más de una vez en *Calendario de Cierre* (p. ej. el
 del año anterior y el nuevo), se usa el que tiene más fechas. Si quedan cuentas sin fecha, la app muestra qué
 bloque leyó (celda y columnas) y qué rutas de la cartera no encontraron fecha.
 

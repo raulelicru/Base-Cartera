@@ -548,12 +548,13 @@ def _fila_subencabezado(crudo, fila, col, fin, palabras) -> int:
 
 
 def clave_ruta(valor) -> str | None:
-    """Llave para cruzar rutas aunque estén escritas distinto: 1, '01', 'Ruta 1', 'RUTA-01' → '1'."""
+    """Llave para cruzar rutas aunque estén escritas distinto: 1, '01', 'R-01', 'R1', 'Ruta 1',
+    'RUTA-01' → '1'. Las rutas con nombre (p. ej. 'CONDOR') se comparan tal cual."""
     k = clave(valor)
     if k is None:
         return None
-    k = re.sub(r"^RUTA\s*[-_#:.]?\s*", "", k).strip()
-    return str(int(k)) if k.isdigit() else (k or None)
+    m = re.fullmatch(r"(?:RUTA|R)?\s*[-_#:.]?\s*0*(\d+)", k)
+    return str(int(m.group(1))) if m else k
 
 
 @dataclass
@@ -566,6 +567,29 @@ class BloqueCalendario:
     col_fecha: str  # encabezado y columna de la fecha usada
     tabla: dict  # clave_ruta → fecha de cierre (None si la celda está vacía)
     vista: pd.DataFrame | None = None  # las celdas del bloque tal como están en la hoja (primeros renglones)
+    problemas: list = field(default_factory=list)  # fechas sospechosas: textos para mostrar
+
+
+def _fmt_fecha(v) -> str:
+    return v.strftime("%d/%m/%Y") if hasattr(v, "strftime") else str(v)
+
+
+def _problema_fecha(fecha, inicio) -> str | None:
+    """Describe una Fecha Cierre sospechosa (texto, año 1900, muy lejos de la Fecha Inicio) o None."""
+    if fecha is None:
+        return None
+    if not hasattr(fecha, "year"):
+        return f"la fecha está escrita como texto ('{fecha}'), no como fecha"
+    if fecha.year < 2000:
+        return (f"la Fecha Cierre dice {_fmt_fecha(fecha)}: le falta el año (Excel la guardó en 1900; con el "
+                "formato d-mmm no se nota)")
+    if hasattr(inicio, "year") and inicio.year >= 2000:
+        dias = (fecha - inicio).days
+        if dias < 0 or dias > 60:
+            return (f"la Fecha Cierre {_fmt_fecha(fecha)} está {abs(dias)} días "
+                    f"{'antes' if dias < 0 else 'después'} de la Fecha Inicio {_fmt_fecha(inicio)}; "
+                    "revise el año")
+    return None
 
 
 def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
@@ -582,12 +606,25 @@ def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
         fechas = [c for c, t in nombres.items() if "fecha" in t]
         col_fecha = fechas[-1] if fechas else min(col + 2, fin - 1)
 
+    col_inicio = next((c for c, t in nombres.items() if "inicio" in t and c != col_fecha), None)
+
     tabla: dict[str, object] = {}
+    problemas: list[str] = []
     for r in range(sub + 1, fin_fila):
-        k = clave_ruta(crudo.iat[r, col_ruta])
-        if k is None or tabla.get(k) is not None:
+        ruta = crudo.iat[r, col_ruta]
+        k = clave_ruta(ruta)
+        if k is None:
+            continue
+        fecha = valor_limpio(crudo.iat[r, col_fecha])
+        inicio = valor_limpio(crudo.iat[r, col_inicio]) if col_inicio is not None else None
+        problema = _problema_fecha(fecha, inicio)
+        if problema:
+            problemas.append(
+                f"Ruta {texto_llave(ruta)}, celda {get_column_letter(col_fecha + 1)}{r + 1}: {problema}"
+            )
+        if tabla.get(k) is not None:
             continue  # si la ruta está repetida, se queda la primera que sí trae fecha
-        tabla[k] = valor_limpio(crudo.iat[r, col_fecha])
+        tabla[k] = fecha
 
     def etiqueta(c):
         texto = crudo.iat[sub, c]
@@ -603,6 +640,7 @@ def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
     vista = vista.loc[:, (vista != "").any()]  # sin columnas totalmente vacías
 
     return BloqueCalendario(
+        problemas=problemas,
         vista=vista,
         celda=f"{get_column_letter(col + 1)}{fila + 1}",
         apariciones=len(_ocurrencias(crudo).get(n, [])),
@@ -885,7 +923,15 @@ def generar_base(
             "Estas zonas están repetidas con datos distintos en 'Base de Zonas' y falta indicar cuál es la "
             f"vigente: {', '.join(sin_elegir)}."
         )
-    calendario = tabla_calendario(estructura, campania_trabajo)
+    bloque_cal = bloque_calendario(estructura, campania_trabajo)
+    calendario = bloque_cal.tabla
+    if bloque_cal.problemas:
+        advertencias.append(
+            f"El bloque 'Campaña de Trabajo {campania_trabajo}' del Calendario de Cierre tiene "
+            f"{len(bloque_cal.problemas)} fecha(s) sospechosa(s); se usaron tal cual vienen. Corríjalas en el "
+            "archivo y vuelva a cargarlo: " + "; ".join(bloque_cal.problemas[:10])
+            + ("…" if len(bloque_cal.problemas) > 10 else "")
+        )
     if morosidad_manual is not None:
         morosidad = {clave(k): valor_limpio(v) for k, v in morosidad_manual.items() if clave(k) and not es_vacio(v)}
         advertencias.append(

@@ -76,3 +76,23 @@ def test_vista_del_bloque():
     assert v.loc["Fila 1", "G"] == "CAMPAÑA DE TRABAJO 1"
     assert v.loc["Fila 2"].tolist() == ["Ruta", "Fecha Inicio", "Fecha Cierre"]
     assert v.loc["Fila 3"].tolist() == ["01", "", "11/01/2027"]
+
+
+def test_rutas_con_prefijo_r():
+    assert {proc.clave_ruta(v) for v in ("R-01", "R1", "r-1", "R 01", "R_001")} == {"1"}
+    assert proc.clave_ruta("R-10") == "10" and proc.clave_ruta("10A") == "10A"
+
+
+def test_fechas_sospechosas():
+    hoy = datetime(2026, 12, 22)
+    assert "2028" in proc._problema_fecha(datetime(2028, 1, 1), hoy)  # año equivocado
+    assert "1900" in proc._problema_fecha(datetime(1900, 3, 22), None)  # sin año
+    assert "texto" in proc._problema_fecha("13.may", hoy)
+    assert proc._problema_fecha(datetime(2027, 1, 1), hoy) is None
+    assert proc._problema_fecha(None, hoy) is None
+
+
+def test_campania_1_con_rutas_r_y_fecha_sospechosa():
+    e = proc.leer_estructura(_estructura(rutas_calendario=("R-01", "R-07"), duplicado=False))
+    res = proc.generar_base(proc._normalizar_columnas_cartera(_cartera()), e, None, 1)
+    assert res.base["Fecha de cierre"].tolist()[:2] == [datetime(2027, 1, 11), datetime(2027, 1, 12)]
