@@ -91,6 +91,11 @@ de la cartera aparece ahí más de una vez con datos distintos (la ruta anterior
 vigente antes de generar. Lo correcto es dejar una sola fila por zona. Si se elige una Estructura nueva y no se
 guarda, la app no deja generar con la anterior; al guardarla hay que volver a generar la base.
 
+**Fecha de cierre (Campaña de Trabajo 1 y cambios de año):** las rutas se comparan sin ceros a la izquierda ni la
+palabra "RUTA" (01 = 1 = Ruta 1). Si el bloque de la campaña está más de una vez en *Calendario de Cierre* (p. ej. el
+del año anterior y el nuevo), se usa el que tiene más fechas. Si quedan cuentas sin fecha, la app muestra qué
+bloque leyó (celda y columnas) y qué rutas de la cartera no encontraron fecha.
+
 **Formato de salida (barra lateral, sólo para *Su cartera + columnas del sistema*):** color de las columnas que anexa el sistema (azul claro por defecto)
 y la opción (activada por defecto) de pintar también las columnas que ya venían vacías en la cartera y llena el sistema. En las filas que requieren
 revisión, las celdas anexadas se marcan en amarillo y el motivo va en *Motivo de revisión*; las celdas

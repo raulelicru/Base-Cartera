@@ -16,7 +16,7 @@ import streamlit as st
 import almacenamiento as alm
 import procesamiento as proc
 
-VERSION = "28/12/2026 · v7 cambios de ruta por zona"
+VERSION = "29/12/2026 · v7 campaña 1: fechas de cierre"
 DATA_DIR = Path(os.environ.get("BASE_CARTERA_DATA_DIR", Path(__file__).parent / "data"))
 
 st.set_page_config(page_title="Base de Cartera", page_icon="📋", layout="wide")
@@ -493,6 +493,28 @@ def capturar_morosidad(n: int, archivo_cartera) -> dict | None:
     }
 
 
+def aviso_fechas(resultado: proc.Resultado, n: int) -> None:
+    """Si hay cuentas sin Fecha de cierre, explica qué bloque del calendario se leyó y qué rutas no cruzaron."""
+    r = resultado.resumen
+    faltan = r.get("Fecha de cierre no calculada", 0)
+    if not faltan or estructura is None:
+        return
+    try:
+        lineas = proc.diagnostico_fechas(estructura, n, resultado)
+    except Exception as e:  # noqa: BLE001
+        lineas = [f"No se pudo revisar el calendario: {e}"]
+    with st.expander(
+        f"⚠️ {faltan:,} cuentas sin Fecha de cierre: revise el bloque 'Campaña de Trabajo {n}' del Calendario de Cierre",
+        expanded=faltan == r.get("Total de filas procesadas"),
+    ):
+        for linea in lineas:
+            st.markdown(f"- {linea}")
+        st.caption(
+            "Las rutas se comparan sin ceros a la izquierda ni la palabra 'RUTA' (01 = 1 = Ruta 1). Si el bloque "
+            "está en la hoja pero con otras rutas o sin fechas, corríjalo en el archivo y vuelva a cargarlo."
+        )
+
+
 def pantalla_generar() -> None:
     st.write(
         "Suba la **Cartera de la campaña**, confirme el número de **Campaña de Trabajo** y genere la base. "
@@ -598,6 +620,7 @@ def pantalla_generar() -> None:
         st.subheader(f"Resumen — Campaña de Trabajo {datos['campania']}")
         if datos.get("corrida_id"):
             st.caption(f"✅ Guardada en Supabase como corrida #{datos['corrida_id']}.")
+        aviso_fechas(datos["resultado"], datos["campania"])
         mostrar_resultado(datos["resultado"], datos["campania"], datos["clave"], datos["original"])
 
 

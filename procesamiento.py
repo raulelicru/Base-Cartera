@@ -497,35 +497,44 @@ def _hoja(hojas: dict, nombre: str) -> pd.DataFrame:
 RE_ENCABEZADO_CAMPANIA = re.compile(r"^campana\s*(?:de\s*)?trabajo\s*(?:no\s*|num\s*|n\s*)?(\d+)$")
 
 
-def _bloques(crudo: pd.DataFrame) -> dict[int, tuple[int, int]]:
-    """Encuentra encabezados 'Campaña de Trabajo N' → {N: (fila, columna)} en toda la hoja
-    (acepta variantes como 'CAMPAÑA DE TRABAJO 21', 'Campaña Trabajo 21', 'Campaña de trabajo No. 21')."""
-    encontrados: dict[int, tuple[int, int]] = {}
+def _ocurrencias(crudo: pd.DataFrame) -> dict[int, list[tuple[int, int]]]:
+    """Todas las celdas con encabezado 'Campaña de Trabajo N' → {N: [(fila, columna), ...]}, en el
+    orden de la hoja (acepta variantes como 'CAMPAÑA DE TRABAJO 21', 'Campaña Trabajo 21')."""
+    encontrados: dict[int, list[tuple[int, int]]] = {}
     for r in range(len(crudo)):
         for c in range(crudo.shape[1]):
             v = crudo.iat[r, c]
             if not isinstance(v, str):
                 continue
             m = RE_ENCABEZADO_CAMPANIA.match(normalizar_texto(v))
-            if m and int(m.group(1)) not in encontrados:
-                encontrados[int(m.group(1))] = (r, c)
+            if m:
+                encontrados.setdefault(int(m.group(1)), []).append((r, c))
     return encontrados
 
 
-def _rango_bloque(crudo: pd.DataFrame, n: int, hoja: str) -> tuple[int, int, int, int]:
-    """(fila del encabezado, columna inicial, columna final exclusiva, fila final exclusiva)."""
-    bloques = _bloques(crudo)
-    if n not in bloques:
-        disponibles = ", ".join(str(k) for k in sorted(bloques)) or "ninguna"
+def _bloques(crudo: pd.DataFrame) -> dict[int, tuple[int, int]]:
+    """Primera celda con encabezado 'Campaña de Trabajo N' → {N: (fila, columna)}."""
+    return {n: posiciones[0] for n, posiciones in _ocurrencias(crudo).items()}
+
+
+def _rango_bloque(
+    crudo: pd.DataFrame, n: int, hoja: str, posicion: tuple[int, int] | None = None
+) -> tuple[int, int, int, int]:
+    """(fila del encabezado, columna inicial, columna final exclusiva, fila final exclusiva) del
+    bloque N; ``posicion`` elige una de sus apariciones si está más de una vez."""
+    ocurrencias = _ocurrencias(crudo)
+    if n not in ocurrencias:
+        disponibles = ", ".join(str(k) for k in sorted(ocurrencias)) or "ninguna"
         raise ValueError(
             f"No existe el bloque 'Campaña de Trabajo {n}' en la hoja '{hoja}'. "
             f"Campañas disponibles en esa hoja: {disponibles}."
         )
-    fila, col = bloques[n]
-    siguientes = [c for (r, c) in bloques.values() if r == fila and c > col]
+    fila, col = posicion or ocurrencias[n][0]
+    todas = [p for lista in ocurrencias.values() for p in lista]
+    siguientes = [c for (r, c) in todas if r == fila and c > col]
     fin = min(siguientes) if siguientes else crudo.shape[1]
     # Si hay otro renglón de bloques más abajo en las mismas columnas, los datos terminan ahí
-    abajo = [r for (r, c) in bloques.values() if r > fila and col <= c < fin]
+    abajo = [r for (r, c) in todas if r > fila and col <= c < fin]
     fin_fila = min(abajo) if abajo else len(crudo)
     return fila, col, fin, fin_fila
 
@@ -538,10 +547,30 @@ def _fila_subencabezado(crudo, fila, col, fin, palabras) -> int:
     return fila + 1
 
 
-def tabla_calendario(estructura: EstructuraGeneral, n: int) -> dict[str, object]:
-    """RUTA → Fecha Cierre para la Campaña de Trabajo N (sección 4.7)."""
-    crudo = estructura.calendario
-    fila, col, fin, fin_fila = _rango_bloque(crudo, n, "Calendario de Cierre")
+def clave_ruta(valor) -> str | None:
+    """Llave para cruzar rutas aunque estén escritas distinto: 1, '01', 'Ruta 1', 'RUTA-01' → '1'."""
+    k = clave(valor)
+    if k is None:
+        return None
+    k = re.sub(r"^RUTA\s*[-_#:.]?\s*", "", k).strip()
+    return str(int(k)) if k.isdigit() else (k or None)
+
+
+@dataclass
+class BloqueCalendario:
+    """Bloque 'Campaña de Trabajo N' del Calendario de Cierre que se usó, para diagnóstico."""
+
+    celda: str  # celda del encabezado, p. ej. 'BZ1'
+    apariciones: int  # cuántas veces está el bloque en la hoja
+    col_ruta: str  # encabezado y columna de Ruta, p. ej. 'Ruta (BZ)'
+    col_fecha: str  # encabezado y columna de la fecha usada
+    tabla: dict  # clave_ruta → fecha de cierre (None si la celda está vacía)
+
+
+def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
+    from openpyxl.utils import get_column_letter
+
+    fila, col, fin, fin_fila = _rango_bloque(crudo, n, "Calendario de Cierre", posicion)
     sub = _fila_subencabezado(crudo, fila, col, fin, ["ruta", "fecha"])
     nombres = {c: normalizar_texto(crudo.iat[sub, c]) for c in range(col, fin)}
 
@@ -554,11 +583,65 @@ def tabla_calendario(estructura: EstructuraGeneral, n: int) -> dict[str, object]
 
     tabla: dict[str, object] = {}
     for r in range(sub + 1, fin_fila):
-        k = clave(crudo.iat[r, col_ruta])
-        if k is None or k in tabla:
-            continue
+        k = clave_ruta(crudo.iat[r, col_ruta])
+        if k is None or tabla.get(k) is not None:
+            continue  # si la ruta está repetida, se queda la primera que sí trae fecha
         tabla[k] = valor_limpio(crudo.iat[r, col_fecha])
-    return tabla
+
+    def etiqueta(c):
+        texto = crudo.iat[sub, c]
+        return f"{texto if not es_vacio(texto) else '(sin encabezado)'} (columna {get_column_letter(c + 1)})"
+
+    return BloqueCalendario(
+        celda=f"{get_column_letter(col + 1)}{fila + 1}",
+        apariciones=len(_ocurrencias(crudo).get(n, [])),
+        col_ruta=etiqueta(col_ruta),
+        col_fecha=etiqueta(col_fecha),
+        tabla=tabla,
+    )
+
+
+def bloque_calendario(estructura: EstructuraGeneral, n: int) -> BloqueCalendario:
+    """Bloque del Calendario de Cierre para la Campaña de Trabajo N. Si el bloque está más de una
+    vez en la hoja (p. ej. el del año anterior y el nuevo), usa el que tiene más fechas; si empatan,
+    el último (el que se agregó después)."""
+    crudo = estructura.calendario
+    posiciones = _ocurrencias(crudo).get(n) or [None]
+    mejores = [_leer_bloque_calendario(crudo, n, p) for p in posiciones]
+    return max(reversed(mejores), key=lambda b: sum(v is not None for v in b.tabla.values()))
+
+
+def tabla_calendario(estructura: EstructuraGeneral, n: int) -> dict[str, object]:
+    """RUTA (normalizada con clave_ruta) → Fecha Cierre para la Campaña de Trabajo N (sección 4.7)."""
+    return bloque_calendario(estructura, n).tabla
+
+
+def diagnostico_fechas(estructura: EstructuraGeneral, n: int, resultado: "Resultado") -> list[str]:
+    """Explica por qué hay filas sin Fecha de cierre: qué bloque se leyó y qué rutas no cruzaron."""
+    bloque = bloque_calendario(estructura, n)
+    base = resultado.base
+    sin_fecha = base[base["Fecha de cierre"].isna() & base["RUTA"].notna()]
+    lineas = [
+        f"Se leyó el bloque 'Campaña de Trabajo {n}' de la hoja Calendario de Cierre que empieza en la celda "
+        f"{bloque.celda}" + (f" (está {bloque.apariciones} veces en la hoja; se usó el que tiene más fechas)."
+                             if bloque.apariciones > 1 else "."),
+        f"Columna de rutas: {bloque.col_ruta}. Columna de fecha: {bloque.col_fecha}.",
+    ]
+    con_fecha = sorted(k for k, v in bloque.tabla.items() if v is not None)
+    vacias = sorted(k for k, v in bloque.tabla.items() if v is None)
+    lineas.append(
+        f"El bloque tiene {len(bloque.tabla)} rutas, {len(con_fecha)} con fecha"
+        + (f" (ej. {', '.join(con_fecha[:8])})" if con_fecha else "")
+        + (f" y {len(vacias)} con la fecha vacía ({', '.join(vacias[:8])})" if vacias else "") + "."
+    )
+    if len(sin_fecha):
+        conteo = sin_fecha["RUTA"].map(clave_ruta).value_counts()
+        faltan = [f"{r} ({c:,} cuentas)" for r, c in conteo.head(15).items()]
+        lineas.append(
+            "Rutas de la cartera (según Base de Zonas) que no encontraron fecha en ese bloque: "
+            + ", ".join(faltan) + ("…" if len(conteo) > 15 else "") + "."
+        )
+    return lineas
 
 
 def tabla_morosidad(estructura: EstructuraGeneral, n: int) -> dict[str, object]:
@@ -832,7 +915,7 @@ def generar_base(
         ruta = valor_limpio(info_zona["RUTA"]) if info_zona else None
 
         # 4.7
-        fecha_cierre = calendario.get(clave(ruta)) if ruta is not None else None
+        fecha_cierre = calendario.get(clave_ruta(ruta)) if ruta is not None else None
         if fecha_cierre is None:
             motivos.append(f"Ruta sin Fecha de Cierre en Campaña {campania_trabajo}")
 
