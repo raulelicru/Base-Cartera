@@ -638,8 +638,9 @@ def diagnostico_fechas(estructura: EstructuraGeneral, n: int, resultado: "Result
         conteo = sin_fecha["RUTA"].map(clave_ruta).value_counts()
         faltan = [f"{r} ({c:,} cuentas)" for r, c in conteo.head(15).items()]
         lineas.append(
-            "Rutas de la cartera (según Base de Zonas) que no encontraron fecha en ese bloque: "
-            + ", ".join(faltan) + ("…" if len(conteo) > 15 else "") + "."
+            "Estas rutas sí están en Base de Zonas, pero no tienen Fecha Cierre en ese bloque del Calendario "
+            "de Cierre: " + ", ".join(faltan) + ("…" if len(conteo) > 15 else "") + ". Revise que el bloque "
+            f"'Campaña de Trabajo {n}' tenga esas rutas en la columna de rutas y su fecha en la columna de fecha."
         )
     return lineas
 

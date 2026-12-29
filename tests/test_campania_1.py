@@ -66,4 +66,4 @@ def test_diagnostico_nombra_rutas_sin_fecha():
     res = proc.generar_base(cartera, e, None, 1)
     texto = " ".join(proc.diagnostico_fechas(e, 1, res))
     assert "celda D1" in texto and "Fecha Cierre (columna F)" in texto
-    assert "7 (1 cuentas)" in texto
+    assert "7 (1 cuentas)" in texto and "sí están en Base de Zonas" in texto
