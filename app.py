@@ -16,7 +16,7 @@ import streamlit as st
 import almacenamiento as alm
 import procesamiento as proc
 
-VERSION = "29/12/2026 · v7 campaña 1: fechas de cierre"
+VERSION = "29/12/2026 · v8 vista del bloque de calendario"
 DATA_DIR = Path(os.environ.get("BASE_CARTERA_DATA_DIR", Path(__file__).parent / "data"))
 
 st.set_page_config(page_title="Base de Cartera", page_icon="📋", layout="wide")
@@ -509,6 +509,13 @@ def aviso_fechas(resultado: proc.Resultado, n: int) -> None:
     ):
         for linea in lineas:
             st.markdown(f"- {linea}")
+        try:
+            bloque = proc.bloque_calendario(estructura, n)
+            if bloque.vista is not None and not bloque.vista.empty:
+                st.markdown(f"**Así lee la app el bloque 'Campaña de Trabajo {n}' del Calendario de Cierre** (primeros renglones):")
+                st.dataframe(bloque.vista, width="stretch")
+        except Exception:  # noqa: BLE001
+            pass
         st.caption(
             "Las rutas se comparan sin ceros a la izquierda ni la palabra 'RUTA' (01 = 1 = Ruta 1). Si el bloque "
             "está en la hoja pero con otras rutas o sin fechas, corríjalo en el archivo y vuelva a cargarlo."

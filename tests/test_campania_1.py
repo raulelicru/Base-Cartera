@@ -67,3 +67,12 @@ def test_diagnostico_nombra_rutas_sin_fecha():
     texto = " ".join(proc.diagnostico_fechas(e, 1, res))
     assert "celda D1" in texto and "Fecha Cierre (columna F)" in texto
     assert "7 (1 cuentas)" in texto and "sí están en Base de Zonas" in texto
+
+
+def test_vista_del_bloque():
+    e = proc.leer_estructura(_estructura())
+    v = proc.bloque_calendario(e, 1).vista
+    assert list(v.columns) == ["G", "H", "I"]
+    assert v.loc["Fila 1", "G"] == "CAMPAÑA DE TRABAJO 1"
+    assert v.loc["Fila 2"].tolist() == ["Ruta", "Fecha Inicio", "Fecha Cierre"]
+    assert v.loc["Fila 3"].tolist() == ["01", "", "11/01/2027"]

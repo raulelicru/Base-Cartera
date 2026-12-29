@@ -565,6 +565,7 @@ class BloqueCalendario:
     col_ruta: str  # encabezado y columna de Ruta, p. ej. 'Ruta (BZ)'
     col_fecha: str  # encabezado y columna de la fecha usada
     tabla: dict  # clave_ruta → fecha de cierre (None si la celda está vacía)
+    vista: pd.DataFrame | None = None  # las celdas del bloque tal como están en la hoja (primeros renglones)
 
 
 def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
@@ -592,7 +593,17 @@ def _leer_bloque_calendario(crudo, n, posicion) -> BloqueCalendario:
         texto = crudo.iat[sub, c]
         return f"{texto if not es_vacio(texto) else '(sin encabezado)'} (columna {get_column_letter(c + 1)})"
 
+    filas_vista = list(range(fila, min(fin_fila, sub + 16)))
+    vista = pd.DataFrame(
+        [[valor_limpio(crudo.iat[r, c]) for c in range(col, fin)] for r in filas_vista],
+        index=[f"Fila {r + 1}" for r in filas_vista],
+        columns=[get_column_letter(c + 1) for c in range(col, fin)],
+        dtype=object,
+    ).map(lambda v: "" if v is None else (v.strftime("%d/%m/%Y") if hasattr(v, "strftime") else str(v)))
+    vista = vista.loc[:, (vista != "").any()]  # sin columnas totalmente vacías
+
     return BloqueCalendario(
+        vista=vista,
         celda=f"{get_column_letter(col + 1)}{fila + 1}",
         apariciones=len(_ocurrencias(crudo).get(n, [])),
         col_ruta=etiqueta(col_ruta),
